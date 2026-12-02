@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.db.session import engine, Base, SessionLocal
 from app.models import domain # Import models so SQLAlchemy knows about them
 from app.services.data_service import seed_initial_data
-from app.api.router import router as api_router
+from app.api.router import router as api_router, build_health_payload
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -36,3 +36,9 @@ app.include_router(api_router, prefix="/api/v1")
 @app.get("/")
 async def root():
     return {"status": "ok", "message": "Monsoon Intelligence API is running"}
+
+
+@app.get("/health")
+async def health():
+    """Root-level health check endpoint (GET /health) for Render."""
+    return build_health_payload()

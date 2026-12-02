@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 # We use SQLite for the hackathon MVP for ease of use.
@@ -21,3 +21,23 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def get_db_status() -> dict:
+    """Check database connectivity and return structured status metadata."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {
+            "state": "connected",
+            "isConnected": True,
+            "dialect": engine.dialect.name,
+            "lastError": None,
+        }
+    except Exception as exc:
+        return {
+            "state": "disconnected",
+            "isConnected": False,
+            "dialect": engine.dialect.name,
+            "lastError": str(exc),
+        }

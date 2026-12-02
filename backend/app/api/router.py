@@ -1,9 +1,10 @@
+import os
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from pydantic import BaseModel
 
-from app.db.session import get_db
+from app.db.session import get_db, get_db_status
 from app.models.domain import Region, Forecast, Advisory
 from app.schemas.domain import RegionResponse, RegionDetailResponse, ForecastResponse, AdvisoryResponse
 
@@ -19,6 +20,27 @@ except ImportError:
 
 router = APIRouter()
 router.include_router(voice_router)
+
+
+def build_health_payload() -> dict:
+    """Build standardized health check payload for Render and uptime monitors."""
+    is_render = bool(os.getenv("RENDER"))
+    return {
+        "success": True,
+        "status": "running",
+        "database": get_db_status(),
+        "environment": {
+            "isRender": is_render,
+            "renderService": os.getenv("RENDER_SERVICE_NAME"),
+            "env": os.getenv("ENVIRONMENT", "production" if is_render else "development"),
+        },
+    }
+
+
+@router.get("/health")
+def health_check():
+    """Health check endpoint (GET /api/v1/health)."""
+    return build_health_payload()
 
 class ForecastPredictRequest(BaseModel):
     state: str = "Uttar Pradesh"
