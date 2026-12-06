@@ -6,6 +6,7 @@ import { useLanguage } from "../../context/LanguageContext";
 import { getApiUrl } from "../../api/config";
 
 export default function MapPage({
+  regionsData = [],
   selectedStateId,
   selectedDistrictId,
   onStateChange,
@@ -15,7 +16,6 @@ export default function MapPage({
   const [timeframe, setTimeframe] = useState("7D");
   const [overlay, setOverlay] = useState("ONSET");
   const [regions, setRegions] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   const mapContainerRef = useRef(null);
   const leafletMapRef = useRef(null);
@@ -26,52 +26,58 @@ export default function MapPage({
                          regions.find(r => r.id === selectedStateId) || 
                          null;
 
-  // 1. Fetch live data from FastAPI backend
+  // 1. Format regions from App.jsx (or fetch once if mounted standalone)
   useEffect(() => {
+    const formatRegions = (data) =>
+      data.map((r) => {
+        const latestForecast = r.forecasts && r.forecasts.length > 0 ? r.forecasts[0] : {};
+
+        const onset = Math.round((latestForecast.onset_prob || 0) * 100);
+        const breakRisk = Math.round((latestForecast.break_spell_risk || 0) * 100);
+        const heavyRain = Math.round((latestForecast.heavy_rain_prob || 0) * 100);
+
+        let risk = "LOW";
+        let color = "#10b981"; // Emerald-500
+        if (heavyRain > 75) { risk = "EXTREME"; color = "#ef4444"; } // Rose-500
+        else if (heavyRain > 50) { risk = "HIGH"; color = "#fb923c"; } // Orange-400
+        else if (heavyRain > 25) { risk = "MODERATE"; color = "#f59e0b"; } // Amber-500
+
+        return {
+          id: r.id,
+          name: r.name,
+          level: r.level,
+          parent_id: r.parent_id,
+          parent: r.level === "District" ? "District" : "State",
+          lat: r.lat,
+          lng: r.lng,
+          onset,
+          breakRisk,
+          heavyRain,
+          risk,
+          color
+        };
+      });
+
+    if (regionsData && regionsData.length > 0) {
+      setRegions(formatRegions(regionsData));
+      return;
+    }
+
     fetch(getApiUrl('/api/v1/regions'))
-      .then(res => res.json())
+      .then(res => (res.ok ? res.json() : []))
       .then(data => {
-        const formattedRegions = data.map((r) => {
-          const latestForecast = r.forecasts && r.forecasts.length > 0 ? r.forecasts[0] : {};
-          
-          const onset = Math.round((latestForecast.onset_prob || 0) * 100);
-          const breakRisk = Math.round((latestForecast.break_spell_risk || 0) * 100);
-          const heavyRain = Math.round((latestForecast.heavy_rain_prob || 0) * 100);
-
-          let risk = "LOW";
-          let color = "#10b981"; // Emerald-500
-          if (heavyRain > 75) { risk = "EXTREME"; color = "#ef4444"; } // Rose-500
-          else if (heavyRain > 50) { risk = "HIGH"; color = "#fb923c"; } // Orange-400
-          else if (heavyRain > 25) { risk = "MODERATE"; color = "#f59e0b"; } // Amber-500
-
-          return {
-            id: r.id,
-            name: r.name,
-            level: r.level,
-            parent_id: r.parent_id,
-            parent: r.level === "District" ? "District" : "State",
-            lat: r.lat,
-            lng: r.lng,
-            onset,
-            breakRisk,
-            heavyRain,
-            risk,
-            color
-          };
-        });
-        
-        setRegions(formattedRegions);
-        setLoading(false);
+        if (Array.isArray(data) && data.length > 0) {
+          setRegions(formatRegions(data));
+        }
       })
       .catch(err => {
         console.error("Failed to fetch regions", err);
-        setLoading(false);
       });
-  }, []);
+  }, [regionsData]);
 
-  // 2. Initialize Leaflet Map Instance
+  // 2. Initialize Leaflet Map Instance immediately
   useEffect(() => {
-    if (!loading && mapContainerRef.current && !leafletMapRef.current) {
+    if (mapContainerRef.current && !leafletMapRef.current) {
       leafletMapRef.current = L.map(mapContainerRef.current, {
         center: [20.5937, 78.9629],
         zoom: 5,
@@ -93,7 +99,7 @@ export default function MapPage({
         leafletMapRef.current = null;
       }
     };
-  }, [loading]);
+  }, []);
 
   // 3. Update Markers & Pan Map on Selected Region Change
   useEffect(() => {
@@ -146,14 +152,6 @@ export default function MapPage({
     }
 
   }, [regions, overlay, selectedRegion, onStateChange, onDistrictChange]);
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-[500px]">
-        <div className="font-mono text-violet-500 animate-pulse">Loading live geographical intelligence...</div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-6">

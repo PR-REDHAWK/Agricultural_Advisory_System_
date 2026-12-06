@@ -26,7 +26,8 @@ function AppContent() {
   const [regions, setRegions] = useState([]);
   const [selectedStateId, setSelectedStateId] = useState(null);
   const [selectedDistrictId, setSelectedDistrictId] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [backendStatus, setBackendStatus] = useState("waking"); // "waking" | "online" | "offline"
+  const [retryTrigger, setRetryTrigger] = useState(0);
   const [liveForecast, setLiveForecast] = useState(null);
   const [voiceMode, setVoiceMode] = useState("voice");
   const [voiceText, setVoiceText] = useState("");
@@ -34,30 +35,57 @@ function AppContent() {
   const [voiceElapsed, setVoiceElapsed] = useState(0);
   const [voiceInitialQuestion, setVoiceInitialQuestion] = useState("");
 
-  // Fetch live geographical context from database
+  // Fetch live geographical context from database with automatic retry while Render wakes up
   useEffect(() => {
-    fetch(getApiUrl("/api/v1/regions"))
-      .then((res) => res.json())
-      .then((data) => {
+    let cancelled = false;
+    let retryTimer = null;
+    const MAX_ATTEMPTS = 12;
+    const RETRY_DELAY_MS = 5000;
+
+    const fetchRegions = async (attempt = 1) => {
+      try {
+        const res = await fetch(getApiUrl("/api/v1/regions"));
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (cancelled) return;
+
         setRegions(data);
         const states = data.filter((r) => r.level === "State");
         if (states.length > 0) {
-          setSelectedStateId(states[0].id);
+          setSelectedStateId((prev) => prev ?? states[0].id);
           const districts = data.filter((r) => r.level === "District" && r.parent_id === states[0].id);
           if (districts.length > 0) {
-            setSelectedDistrictId(districts[0].id);
+            setSelectedDistrictId((prev) => prev ?? districts[0].id);
           }
         }
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error("Failed to load regions globally in App.jsx", err);
-        setLoading(false);
-      });
-  }, []);
+        setBackendStatus("online");
+      } catch (err) {
+        if (cancelled) return;
+        console.warn(`Backend wake-up attempt ${attempt}/${MAX_ATTEMPTS} failed:`, err);
+        if (attempt < MAX_ATTEMPTS) {
+          setBackendStatus("waking");
+          retryTimer = setTimeout(() => fetchRegions(attempt + 1), RETRY_DELAY_MS);
+        } else {
+          setBackendStatus("offline");
+        }
+      }
+    };
 
-  // Fetch live forecast from Phase 7 Production Inference Pipeline whenever state/district selection changes
+    setBackendStatus("waking");
+    fetchRegions(1);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [retryTrigger]);
+
+  // Fetch live forecast from Phase 7 Production Inference Pipeline whenever state/district selection changes or backend comes online
   useEffect(() => {
+    if (backendStatus !== "online") return;
+
     const states = regions.filter((r) => r.level === "State");
     const selectedState = states.find((s) => s.id === selectedStateId);
     const stateName = selectedState ? selectedState.name : "Uttar Pradesh";
@@ -70,7 +98,7 @@ function AppContent() {
         }
       })
       .catch((err) => console.error("Error fetching live forecast:", err));
-  }, [selectedStateId, selectedDistrictId, regions]);
+  }, [selectedStateId, selectedDistrictId, regions, backendStatus]);
 
   const handleStateChange = (stateId) => {
     setSelectedStateId(Number(stateId));
@@ -93,14 +121,6 @@ function AppContent() {
   const selectedDistrict = regions.find((d) => d.id === selectedDistrictId) || null;
 
   const renderContent = () => {
-    if (loading) {
-      return (
-        <div className="flex items-center justify-center h-[500px]">
-          <div className="font-mono text-violet-500 animate-pulse">Loading live geographical intelligence...</div>
-        </div>
-      );
-    }
-
     switch (currentPage) {
       case "dashboard":
         return (
@@ -196,6 +216,7 @@ function AppContent() {
       case "map":
         return (
           <MapPage 
+            regionsData={regions}
             selectedStateId={selectedStateId}
             selectedDistrictId={selectedDistrictId}
             onStateChange={handleStateChange}
@@ -245,6 +266,32 @@ function AppContent() {
         <Sidebar currentPage={currentPage} onPageChange={setCurrentPage} />
         
         <main className="flex-1 flex flex-col px-4 py-4 md:px-[34px] md:py-[26px] pb-24 md:pb-[60px] gap-[22px] max-w-[1400px] mx-auto w-full">
+          {backendStatus !== "online" && (
+            <div className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-mono backdrop-blur-md ${
+              backendStatus === "waking"
+                ? "bg-amber-500/10 border-amber-500/30 text-amber-800"
+                : "bg-rose-500/10 border-rose-500/30 text-rose-800"
+            }`}>
+              <div className="flex items-center gap-2.5">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${
+                  backendStatus === "waking" ? "bg-amber-500 animate-pulse" : "bg-rose-500"
+                }`} />
+                <span>
+                  {backendStatus === "waking"
+                    ? "Waking up live backend on Render (usually 30-50s on cold start). You can explore the interface while live data loads..."
+                    : "Could not reach the live backend yet. Showing cached/baseline interface."}
+                </span>
+              </div>
+              {backendStatus === "offline" && (
+                <button
+                  onClick={() => setRetryTrigger((n) => n + 1)}
+                  className="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-semibold cursor-pointer shrink-0 transition"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
           {renderContent()}
         </main>
       </div>
